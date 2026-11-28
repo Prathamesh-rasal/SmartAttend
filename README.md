@@ -1,4 +1,4 @@
-# 🏢 PSquare Biometric – Faculty Attendance Management System
+# 🏢 SmartAttend – Attendance Management System
 
 A smart and secure **Biometric-Based Faculty Attendance Management System** that automates faculty attendance using Face Recognition and GPS-Based Location Verification.
 
