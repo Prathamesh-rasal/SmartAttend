@@ -1,489 +1,268 @@
 require("dotenv").config();
 
-const express = require('express')
-const app = express()
+const express = require('express');
+const app = express();
 const mongoose = require('mongoose');
 
-const path = require('path')
-const ejsMate = require('ejs-mate')
-const methodOverride = require("method-override")
-const session = require('express-session')
+const path = require('path');
+const ejsMate = require('ejs-mate');
+const methodOverride = require("method-override");
+const session = require('express-session');
 const flash = require('connect-flash');
 
 const Admin = require("./models/admin");
 const User = require("./models/user");
 const Attendance = require("./models/attendance");
-const { checkLocation, checkFace } = require('./utils/locationFace');
-const bcrypt = require("bcrypt");
-const { env } = require("process");
+const { checkLocation, checkCampusLocation, checkFace, findMatchingUser } = require('./utils/locationFace');
+const ExcelJS = require("exceljs");
+const PDFDocument = require("pdfkit");
 
-
-
-app.set('view engine','ejs')
-app.set("query parser","extended");
-app.set('views',path.join(__dirname,'views'))
+app.set('view engine', 'ejs');
+app.set("query parser", "extended");
+app.set('views', path.join(__dirname, 'views'));
 app.engine('ejs', ejsMate);
-app.use(express.static(path.join(__dirname,'/public')))
-app.use(express.json({ limit: "1mb" }));
-app.use(express.urlencoded({extended : true}))
-app.use(methodOverride("_method"))
+app.use(express.static(path.join(__dirname, '/public')));
+app.use(express.json({ limit: "10mb" }));
+app.use(express.urlencoded({ extended: true, limit: "10mb" }));
+app.use(methodOverride("_method"));
 app.use(express.static("public"));
 
 const url = process.env.MONGO_URI;
 
 async function main() {
     await mongoose.connect(url);
-    console.log("Connected to Database");
+    console.log("Connected to Database (User Module)");
 }
 
 main().catch((err) => {
     console.error("MongoDB connection error:", err);
 });
 
-
 const sessionOptions = {
-    secret : "ugygjuhykj",
+    secret: "ugygjuhykj_user_secret",
     resave: false,
     saveUninitialized: true,
-    cookie : {
-        expires : Date.now() + 7 * 24 *60 * 60 * 1000,
-        maxAge : 7 * 24 * 60 * 60 * 1000,
-        HttpOnly : true
+    cookie: {
+        expires: Date.now() + 7 * 24 * 60 * 60 * 1000,
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+        HttpOnly: true
     },
-}
+};
 
-app.use(session(sessionOptions))
-app.use(flash())
+app.use(session(sessionOptions));
+app.use(flash());
 
-app.use(express.urlencoded({
-    extended: true,
-    limit: "10mb"
-}));
-
-app.use(express.json({
-    limit: "10mb"
-}));
-
-
-app.use((req,res,next)=>{
-    res.locals.success = req.flash('success')
-    res.locals.error = req.flash('error')
+app.use((req, res, next) => {
+    res.locals.success = req.flash('success');
+    res.locals.error = req.flash('error');
     res.locals.userId = req.session.userId || null;
-    next()
-})
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-// ================= ATTENDANCE REPORT EXPORT =================
-
-const ExcelJS = require("exceljs");
-const PDFDocument = require("pdfkit");
-
-// तुझ्या login system मध्ये user ID वेगळ्या property मध्ये
-// save होत असेल, तर हा भाग त्यानुसार बदल.
-function requireUserLogin(req, res, next) {
-    if (!req.session || !req.session.userId) {
-        return res.redirect("/login");
-    }
     next();
+});
+
+// Helper to convert "HH:mm" to minutes from midnight
+function timeToMinutes(timeStr) {
+    if (!timeStr) return 0;
+    const [hours, minutes] = timeStr.split(":").map(Number);
+    return hours * 60 + minutes;
 }
 
-// Fetch only the logged-in user's records
-async function getMyAttendance(req, res) {
-    const user = await User.findById(req.session.userId);
-
-    if (!user) {
-        const error = new Error("User account not found.");
-        error.status = 404;
-        throw error;
-    }
-
-    const attendanceRecords = await Attendance.find({
-        userId: user._id
-    }).sort({ date: -1 });
-
-    return { user, attendanceRecords };
+// Helper to format Date in Asia/Kolkata timezone
+function formatTimeKolkata(dateObj) {
+    if (!dateObj) return "--";
+    return new Date(dateObj).toLocaleTimeString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true
+    });
 }
 
-// ---------------- EXCEL EXPORT ----------------
-
-app.get(
-    "/user/attendance/export/excel",
-    requireUserLogin,
-    async (req, res) => {
-        try {
-            const { user, attendanceRecords } =
-                await getMyAttendance(req, res);
-
-            const workbook = new ExcelJS.Workbook();
-            workbook.creator = "Biometric Attendance System";
-            workbook.created = new Date();
-
-            const sheet = workbook.addWorksheet("My Attendance");
-
-            sheet.columns = [
-                { header: "Date", key: "date", width: 16 },
-                { header: "Check-in", key: "checkIn", width: 16 },
-                { header: "Check-out", key: "checkOut", width: 16 },
-                { header: "Working Hours", key: "workingHours", width: 18 },
-                { header: "Status", key: "status", width: 16 }
-            ];
-
-            sheet.addRows(
-                attendanceRecords.map(record => ({
-                    date: record.date || "",
-                    checkIn: record.checkIn
-                        ? new Date(record.checkIn).toLocaleTimeString(
-                            "en-IN",
-                            {
-                                timeZone: "Asia/Kolkata",
-                                hour: "2-digit",
-                                minute: "2-digit",
-                                hour12: true
-                            }
-                        )
-                        : "--",
-                    checkOut: record.checkOut
-                        ? new Date(record.checkOut).toLocaleTimeString(
-                            "en-IN",
-                            {
-                                timeZone: "Asia/Kolkata",
-                                hour: "2-digit",
-                                minute: "2-digit",
-                                hour12: true
-                            }
-                        )
-                        : "--",
-                    workingHours:
-                        `${Math.floor((record.workingMinutes || 0) / 60)}h ` +
-                        `${(record.workingMinutes || 0) % 60}m`,
-                    status: record.status || "Unknown"
-                }))
-            );
-
-            // Format header
-            sheet.getRow(1).font = {
-                bold: true,
-                color: { argb: "FFFFFFFF" }
-            };
-
-            sheet.getRow(1).fill = {
-                type: "pattern",
-                pattern: "solid",
-                fgColor: { argb: "FF198754" }
-            };
-
-            sheet.views = [{ state: "frozen", ySplit: 1 }];
-            sheet.autoFilter = {
-                from: "A1",
-                to: "E1"
-            };
-
-            const safeName = String(user.username || "user")
-                .replace(/[^a-z0-9_-]/gi, "_");
-
-            res.setHeader(
-                "Content-Type",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            );
-
-            res.setHeader(
-                "Content-Disposition",
-                `attachment; filename="${safeName}_attendance.xlsx"`
-            );
-
-            await workbook.xlsx.write(res);
-            res.end();
-
-        } catch (error) {
-            console.error("Excel export error:", error);
-
-            if (!res.headersSent) {
-                res.status(error.status || 500)
-                    .send("Unable to export attendance to Excel.");
-            }
-        }
-    }
-);
-
-// ---------------- PDF EXPORT ----------------
-
-app.get(
-    "/user/attendance/export/pdf",
-    requireUserLogin,
-    async (req, res) => {
-        try {
-            const { user, attendanceRecords } =
-                await getMyAttendance(req, res);
-
-            const safeName = String(user.username || "user")
-                .replace(/[^a-z0-9_-]/gi, "_");
-
-            res.setHeader("Content-Type", "application/pdf");
-
-            res.setHeader(
-                "Content-Disposition",
-                `attachment; filename="${safeName}_attendance.pdf"`
-            );
-
-            const doc = new PDFDocument({
-                size: "A4",
-                layout: "landscape",
-                margin: 35,
-                bufferPages: true
-            });
-
-            doc.pipe(res);
-
-            doc.fontSize(20)
-                .font("Helvetica-Bold")
-                .text("Biometric Attendance Report", {
-                    align: "center"
-                });
-
-            doc.moveDown(0.5);
-
-            doc.fontSize(11)
-                .font("Helvetica")
-                .text(`Name: ${user.username || "-"}`);
-
-            doc.text(`Department: ${user.department || "-"}`);
-            doc.text(`Report generated: ${new Date().toLocaleDateString("en-IN", {
-                timeZone: "Asia/Kolkata"
-            })}`);
-
-            doc.moveDown();
-
-            // Table layout
-            const columns = [
-                { label: "Date", x: 35, width: 100 },
-                { label: "Check-in", x: 140, width: 100 },
-                { label: "Check-out", x: 245, width: 100 },
-                { label: "Working Hours", x: 350, width: 120 },
-                { label: "Status", x: 475, width: 120 }
-            ];
-
-            function drawTableHeader() {
-                const y = doc.y;
-
-                doc.font("Helvetica-Bold").fontSize(10);
-
-                columns.forEach(col => {
-                    doc.text(col.label, col.x, y, {
-                        width: col.width
-                    });
-                });
-
-                doc.moveDown(1.5);
-                doc.moveTo(35, doc.y)
-                    .lineTo(590, doc.y)
-                    .stroke();
-
-                doc.moveDown(0.5);
-            }
-
-            function formatTime(value) {
-                if (!value) return "--";
-
-                return new Date(value).toLocaleTimeString("en-IN", {
-                    timeZone: "Asia/Kolkata",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    hour12: true
-                });
-            }
-
-            drawTableHeader();
-
-            doc.font("Helvetica").fontSize(9);
-
-            if (attendanceRecords.length === 0) {
-                doc.text("No attendance records found.");
-            } else {
-                for (const record of attendanceRecords) {
-                    // New page if the row will not fit
-                    if (doc.y > 500) {
-                        doc.addPage();
-                        drawTableHeader();
-                        doc.font("Helvetica").fontSize(9);
-                    }
-
-                    const y = doc.y;
-                    const minutes = record.workingMinutes || 0;
-
-                    const row = [
-                        record.date || "--",
-                        formatTime(record.checkIn),
-                        formatTime(record.checkOut),
-                        `${Math.floor(minutes / 60)}h ${minutes % 60}m`,
-                        record.status || "Unknown"
-                    ];
-
-                    columns.forEach((col, index) => {
-                        doc.text(String(row[index]), col.x, y, {
-                            width: col.width,
-                            height: 30
-                        });
-                    });
-
-                    doc.moveDown(1.5);
-                }
-            }
-
-            // Summary
-            const presentDays = attendanceRecords.filter(
-                r => r.status === "Present"
-            ).length;
-
-            const lateDays = attendanceRecords.filter(
-                r => r.status === "Late"
-            ).length;
-
-            const absentDays = attendanceRecords.filter(
-                r => r.status === "Absent"
-            ).length;
-
-            const halfDays = attendanceRecords.filter(
-                r => r.status === "Half-Day"
-            ).length;
-
-            const totalMinutes = attendanceRecords.reduce(
-                (sum, r) => sum + (r.workingMinutes || 0),
-                0
-            );
-
-            if (doc.y > 470) doc.addPage();
-
-            doc.moveDown();
-            doc.font("Helvetica-Bold").fontSize(12)
-                .text("Attendance Summary");
-
-            doc.moveDown(0.5);
-            doc.font("Helvetica").fontSize(10)
-                .text(`Present: ${presentDays} | Late: ${lateDays} | Absent: ${absentDays} | Half-Day: ${halfDays}`);
-
-            doc.text(
-                `Total Working Time: ${Math.floor(totalMinutes / 60)}h ${totalMinutes % 60}m`
-            );
-
-            doc.end();
-
-        } catch (error) {
-            console.error("PDF export error:", error);
-
-            if (!res.headersSent) {
-                res.status(error.status || 500)
-                    .send("Unable to export attendance to PDF.");
-            }
-        }
-    }
-);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-app.post('/markAttendance', async (req, res) => {
+function getTodayKolkata() {
+    return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).format(new Date());
+}
+
+// ================= STEP 1: LOCATION VERIFICATION ROUTE =================
+
+app.post('/verify-location', async (req, res) => {
     try {
-        const { face_features, latitude, longitude } = req.body;
-        const userId = req.session.userId;
-
-        if (!userId) {
-            req.flash("error", "Please login first.");
-            return res.redirect("/login");
-        }
+        const { latitude, longitude } = req.body;
 
         if (
-            !face_features ||
-            latitude === undefined || latitude === "" ||
-            longitude === undefined || longitude === ""
+            latitude === undefined || latitude === null || latitude === "" ||
+            longitude === undefined || longitude === null || longitude === ""
         ) {
-            req.flash("error", "Face data and location are required.");
-            return res.redirect("/markAttendance");
-        }
-        console.log("location la call lagla")
-        const x = await checkLocation(latitude, longitude, userId);
-        console.log("location la call complete", x)
-        if (!x && x!==0) {
-            req.flash("error", "Location does not match.");
-            return res.redirect("/markAttendance");
+            return res.status(400).json({
+                success: false,
+                message: "GPS latitude and longitude coordinates are required."
+            });
         }
 
-        const y = await checkFace(face_features, userId);
+        const result = await checkCampusLocation(latitude, longitude);
 
-        if (!y) {
-            req.flash("error", "Face does not match.");
-            return res.redirect("/markAttendance");
+        if (!result.isValid) {
+            return res.json({
+                success: false,
+                insideRadius: false,
+                distance: result.distance,
+                radius: result.radius,
+                message: result.message || "Location verification failed: You are outside the campus boundary."
+            });
         }
 
+        return res.json({
+            success: true,
+            insideRadius: true,
+            distance: result.distance,
+            radius: result.radius,
+            message: result.message || "Location verified. You are within the permitted campus radius."
+        });
 
+    } catch (err) {
+        console.error("Error in /verify-location:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Internal server error during location verification."
+        });
+    }
+});
 
+// ================= STEP 2: AUTOMATIC FACE RECOGNITION (MATCH USER) =================
 
+app.post('/api/recognize-user', async (req, res) => {
+    try {
+        const { face_features, latitude, longitude } = req.body;
 
-        // Face and location verification successful zalyanantar ha code run kar
-
-        const user = await User.findById(req.session.userId);
-
-        if (!user) {        
-            req.flash("error", "User not found.");
-            return res.redirect("/markAttendance");
+        if (!face_features) {
+            return res.status(400).json({
+                success: false,
+                message: "Face features descriptor is required."
+            });
         }
 
-    // Today's date in India
-        const today = new Intl.DateTimeFormat("en-CA", {
-            timeZone: "Asia/Kolkata",
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit"
-                }).format(new Date());
+        // Verify location first
+        if (latitude !== undefined && longitude !== undefined && latitude !== "" && longitude !== "") {
+            const locCheck = await checkCampusLocation(latitude, longitude);
+            if (!locCheck.isValid) {
+                return res.json({
+                    success: false,
+                    locationError: true,
+                    message: locCheck.message || "Location verification failed: You are outside campus boundary."
+                });
+            }
+        }
 
-        // Get today's attendance record
+        // Compare extracted face encoding with registered users in MongoDB
+        const user = await findMatchingUser(face_features);
+
+        if (!user) {
+            return res.json({
+                success: false,
+                notRecognized: true,
+                message: "User Not Recognized. Please make sure you are registered."
+            });
+        }
+
+        // Check user's attendance status for today in Asia/Kolkata
+        const today = getTodayKolkata();
+        const attendance = await Attendance.findOne({
+            userId: user._id,
+            date: today
+        });
+
+        const hasCheckedIn = !!attendance;
+        const hasCheckedOut = !!(attendance && attendance.checkOut);
+
+        const canCheckIn = !hasCheckedIn;
+        const canCheckOut = hasCheckedIn && !hasCheckedOut;
+        const alreadyCompleted = hasCheckedIn && hasCheckedOut;
+
+        return res.json({
+            success: true,
+            matched: true,
+            user: {
+                _id: user._id,
+                username: user.username,
+                department: user.department,
+                email: user.email
+            },
+            attendanceStatus: {
+                hasCheckedIn,
+                hasCheckedOut,
+                canCheckIn,
+                canCheckOut,
+                alreadyCompleted,
+                checkInTime: hasCheckedIn ? formatTimeKolkata(attendance.checkIn) : null,
+                checkOutTime: hasCheckedOut ? formatTimeKolkata(attendance.checkOut) : null,
+                status: attendance ? attendance.status : null,
+                workingMinutes: attendance ? attendance.workingMinutes : 0
+            }
+        });
+
+    } catch (err) {
+        console.error("Error in /api/recognize-user:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Server error during face matching."
+        });
+    }
+});
+
+// ================= STEP 3: DYNAMIC CHECK-IN / CHECK-OUT RECORDING =================
+
+app.post('/recordAttendance', async (req, res) => {
+    try {
+        const { userId, action, latitude, longitude } = req.body;
+
+        if (!userId || !action) {
+            return res.status(400).json({
+                success: false,
+                message: "User ID and action (check-in/check-out) are required."
+            });
+        }
+
+        // 1. Verify location again on server
+        if (latitude !== undefined && longitude !== undefined && latitude !== "" && longitude !== "") {
+            const locCheck = await checkCampusLocation(latitude, longitude);
+            if (!locCheck.isValid) {
+                return res.json({
+                    success: false,
+                    locationError: true,
+                    message: locCheck.message || "Location does not match permitted campus boundary."
+                });
+            }
+        }
+
+        // 2. Fetch User
+        const user = await User.findById(userId);
+        if (!user) {
+            return res.status(404).json({
+                success: false,
+                message: "User record not found."
+            });
+        }
+
+        const today = getTodayKolkata();
+        const now = new Date();
+
         let attendance = await Attendance.findOne({
             userId: user._id,
             date: today
         });
 
-        const now = new Date();
+        // 3. Process Action
+        if (action === "check-in") {
+            if (attendance) {
+                return res.json({
+                    success: false,
+                    message: "Check-in is already recorded for today."
+                });
+            }
 
-        // Convert HH:mm to minutes
-        const timeToMinutes = (time) => {       
-            const [hours, minutes] = time.split(":").map(Number);
-            return hours * 60 + minutes;
-        };
-
-        const startMinutes = timeToMinutes(user.start_working_time);
-        const endMinutes = timeToMinutes(user.end_working_time);
-
-        // Handle shifts that cross midnight
-        const expectedMinutes =
-            endMinutes > startMinutes
-                ? endMinutes - startMinutes
-                : endMinutes + 1440 - startMinutes;
-
-        if (!attendance) {      
-            // FIRST SCAN: CHECK-IN
             const currentMinutes = timeToMinutes(
                 new Intl.DateTimeFormat("en-GB", {
                     timeZone: "Asia/Kolkata",
@@ -493,40 +272,59 @@ app.post('/markAttendance', async (req, res) => {
                 }).format(now)
             );
 
-    const status =
-        currentMinutes > startMinutes ? "Late" : "Present";
+            const startMinutes = timeToMinutes(user.start_working_time || "09:00");
+            const status = currentMinutes > startMinutes ? "Late" : "Present";
 
-        attendance = await Attendance.create({
-            userId: user._id,
-            date: today,
-            checkIn: now,
-            checkOut: null,
-            status,
-            workingMinutes: 0
-        });
+            attendance = await Attendance.create({
+                userId: user._id,
+                date: today,
+                checkIn: now,
+                checkOut: null,
+                status,
+                workingMinutes: 0
+            });
 
-        req.flash("success", "Check-in successful!");
-        return res.redirect("/markAttendance");
-        }
+            // Set session for user
+            req.session.userId = user._id.toString();
+            req.session.lastAttendance = {
+                id: attendance._id.toString(),
+                type: "Check-In"
+            };
 
-        // SECOND SCAN: CHECK-OUT
-        if (!attendance.checkOut) {
-            if (!attendance.checkIn) {      
-                req.flash("error", "Check-in record is missing.");
-                return res.redirect("/markAttendance");
+            return res.json({
+                success: true,
+                type: "Check-In",
+                redirectUrl: "/attendance-success"
+            });
+
+        } else if (action === "check-out") {
+            if (!attendance) {
+                return res.json({
+                    success: false,
+                    message: "No check-in record found for today. Please check-in first."
+                });
             }
 
-            if (now <= attendance.checkIn) {        
-                req.flash("error", "Check-out time must be after check-in.");
-                return res.redirect("/markAttendance");
+            if (attendance.checkOut) {
+                return res.json({
+                    success: false,
+                    message: "Check-out is already completed for today."
+                });
             }
 
-            const workingMinutes = Math.floor(
-                (now.getTime() - attendance.checkIn.getTime()) / 60000
-            );
+            // Calculate working minutes
+            const elapsedMs = now.getTime() - new Date(attendance.checkIn).getTime();
+            const workingMinutes = Math.max(0, Math.floor(elapsedMs / 60000));
+
+            const startMinutes = timeToMinutes(user.start_working_time || "09:00");
+            const endMinutes = timeToMinutes(user.end_working_time || "17:00");
+
+            const expectedMinutes =
+                endMinutes > startMinutes
+                    ? endMinutes - startMinutes
+                    : endMinutes + 1440 - startMinutes;
 
             let status;
-
             if (workingMinutes < expectedMinutes / 2) {
                 status = "Half-Day";
             } else if (attendance.status === "Late") {
@@ -541,70 +339,84 @@ app.post('/markAttendance', async (req, res) => {
 
             await attendance.save();
 
-            req.flash("success", "Check-out successful!");
-            return res.redirect("/markAttendance");
+            // Set session for user
+            req.session.userId = user._id.toString();
+            req.session.lastAttendance = {
+                id: attendance._id.toString(),
+                type: "Check-Out"
+            };
+
+            return res.json({
+                success: true,
+                type: "Check-Out",
+                redirectUrl: "/attendance-success"
+            });
+
+        } else {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid attendance action."
+            });
         }
 
-        // CHECK-IN AND CHECK-OUT ALREADY COMPLETED
-        req.flash("error", "Your attendance is already completed for today.");
-
-
-
-
-
-
-        return res.redirect("/markAttendance");
-
     } catch (err) {
-        console.error("Attendance route error:", err);
-        req.flash("error", "Something went wrong.");
-        return res.redirect("/markAttendance");
+        console.error("Error in /recordAttendance:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Server error recording attendance."
+        });
     }
 });
 
+// ================= STEP 4: ATTENDANCE SUCCESS PAGE =================
 
-
-
-app.get('/markAttendance',async (req,res)=>{
+app.get('/attendance-success', async (req, res) => {
     try {
-        if (!req.session.userId) {
-            req.flash("error","Please login first!")
-            return res.redirect("/login");
-        }
-
-        res.render("menu/markAttendance.ejs");
-    } catch (err){
-        console.log(err)
-    }
-})
-
-app.get('/logout',(req,res)=>{
-    req.session.userId = null;
-    req.flash("success","Logged out successfully!")
-    res.redirect("/login");
-})
-
-app.get("/home", async (req, res) => {
-    try {
-        if (!req.session.userId) {
-            req.flash("error", "Please login first");
-            return res.redirect("/login");
+        if (!req.session.userId || !req.session.lastAttendance) {
+            return res.redirect("/markAttendance");
         }
 
         const user = await User.findById(req.session.userId);
+        const attendance = await Attendance.findById(req.session.lastAttendance.id);
 
-        if (!user) {
-            req.session.userId = null;
-            req.flash("error", "Please login again");
-            return res.redirect("/login");
+        if (!user || !attendance) {
+            return res.redirect("/markAttendance");
         }
 
-        const today = new Intl.DateTimeFormat("en-CA", {
-            timeZone: "Asia/Kolkata",
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit"
-        }).format(new Date());
+        const attendanceType = req.session.lastAttendance.type;
+        const recordTime = attendanceType === "Check-In"
+            ? formatTimeKolkata(attendance.checkIn)
+            : formatTimeKolkata(attendance.checkOut);
+
+        res.render("menu/attendance_success.ejs", {
+            user,
+            attendance,
+            attendanceType,
+            recordTime
+        });
+
+    } catch (err) {
+        console.error("attendance-success view error:", err);
+        res.redirect("/markAttendance");
+    }
+});
+
+// ================= USER ATTENDANCE HISTORY / DASHBOARD =================
+
+app.get(['/home', '/user/dashboard'], async (req, res) => {
+    try {
+        if (!req.session.userId) {
+            req.flash("error", "Please mark attendance first to view your dashboard and history.");
+            return res.redirect("/markAttendance");
+        }
+
+        const user = await User.findById(req.session.userId);
+        if (!user) {
+            req.session.userId = null;
+            return res.redirect("/markAttendance");
+        }
+
+        const today = getTodayKolkata();
 
         const attendanceRecords = await Attendance.find({
             userId: user._id
@@ -613,26 +425,11 @@ app.get("/home", async (req, res) => {
         const todayAttendance =
             attendanceRecords.find(record => record.date === today) || null;
 
-        const presentDays = attendanceRecords.filter(
-            record => record.status === "Present"
-        ).length;
-
-        const lateDays = attendanceRecords.filter(
-            record => record.status === "Late"
-        ).length;
-
-        const absentDays = attendanceRecords.filter(
-            record => record.status === "Absent"
-        ).length;
-
-        const halfDays = attendanceRecords.filter(
-            record => record.status === "Half-Day"
-        ).length;
-
-        const totalWorkingMinutes = attendanceRecords.reduce(
-            (total, record) => total + (record.workingMinutes || 0),
-            0
-        );
+        const presentDays = attendanceRecords.filter(r => r.status === "Present").length;
+        const lateDays = attendanceRecords.filter(r => r.status === "Late").length;
+        const absentDays = attendanceRecords.filter(r => r.status === "Absent").length;
+        const halfDays = attendanceRecords.filter(r => r.status === "Half-Day").length;
+        const totalWorkingMinutes = attendanceRecords.reduce((total, r) => total + (r.workingMinutes || 0), 0);
 
         return res.render("menu/home", {
             user,
@@ -652,113 +449,126 @@ app.get("/home", async (req, res) => {
     }
 });
 
-app.get('/about',(req,res)=>{
+// ================= USER EXPORT EXCEL & PDF =================
+
+app.get("/user/attendance/export/excel", async (req, res) => {
     try {
-        if (!req.session.userId) {
-            req.flash("error","Please login first!")
-            return res.redirect("/login");
-        } else{
-        res.render("menu/about.ejs")
-        }
-    }
-    catch(err){
-        console.log(err)
-    }
-})
-
-app.post('/login', async (req, res) => {
-    try{
-        let { contact, password } = req.body;
-
-        const checkContact = await User.findOne({contact_number: contact.trim()});
-        if (!checkContact) {
-            req.flash("error", "Invalid contact number!");
-            return res.redirect("/login");
-        }
-
-        const checkPassword = await bcrypt.compare(password,checkContact.password);
-
-        if (!checkPassword) {
-            req.flash("error", "Invalid password!");
-            return res.redirect("/login");
-        }
-
-        req.session.userId = checkContact._id.toString();
-        res.redirect("/home");
-    }
-    catch(err){
-        console.log(err)
-    }
-})
-
-app.get('/login', (req, res) => {
-    res.render("users/login.ejs")
-})
-
-app.get("/", async(req, res) => {
-    try {
-        if (!req.session.userId) {
-            return res.redirect("/login");
-        }
+        if (!req.session.userId) return res.redirect("/markAttendance");
 
         const user = await User.findById(req.session.userId);
+        if (!user) return res.status(404).send("User not found");
 
-        if (!user) {
-            return res.redirect("/login");
-        }
+        const attendanceRecords = await Attendance.find({ userId: user._id }).sort({ date: -1 });
 
-        const attendanceRecords = await Attendance.find({
-            userId: user._id
-        }).sort({ date: -1 });
+        const workbook = new ExcelJS.Workbook();
+        workbook.creator = "PSquare Biometric Attendance";
+        const sheet = workbook.addWorksheet("My Attendance");
 
-        const presentDays = attendanceRecords.filter(
-            r => r.status === "Present"
-        ).length;
+        sheet.columns = [
+            { header: "Date", key: "date", width: 16 },
+            { header: "Check-in", key: "checkIn", width: 18 },
+            { header: "Check-out", key: "checkOut", width: 18 },
+            { header: "Working Hours", key: "workingHours", width: 18 },
+            { header: "Status", key: "status", width: 16 }
+        ];
 
-        const lateDays = attendanceRecords.filter(
-            r => r.status === "Late"
-        ).length;
-
-        const absentDays = attendanceRecords.filter(
-            r => r.status === "Absent"
-        ).length;
-
-        const halfDays = attendanceRecords.filter(
-            r => r.status === "Half-Day"
-        ).length;
-
-        const totalWorkingMinutes = attendanceRecords.reduce(
-            (total, r) => total + (r.workingMinutes || 0),
-            0
+        sheet.addRows(
+            attendanceRecords.map(record => ({
+                date: record.date || "",
+                checkIn: formatTimeKolkata(record.checkIn),
+                checkOut: formatTimeKolkata(record.checkOut),
+                workingHours: `${Math.floor((record.workingMinutes || 0) / 60)}h ${(record.workingMinutes || 0) % 60}m`,
+                status: record.status || "Unknown"
+            }))
         );
 
-        const today = new Date().toLocaleDateString("en-CA", {
-            timeZone: "Asia/Kolkata"
-        });
+        sheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
+        sheet.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF198754" } };
 
-        const todayAttendance = attendanceRecords.find(
-            r => r.date === today
-        ) || null;
+        const safeName = String(user.username || "user").replace(/[^a-z0-9_-]/gi, "_");
+        res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        res.setHeader("Content-Disposition", `attachment; filename="${safeName}_attendance.xlsx"`);
 
-        res.render("menu/home", {
-            user,
-            attendanceRecords,
-            presentDays,
-            lateDays,
-            absentDays,
-            halfDays,
-            totalWorkingMinutes,
-            today,
-            todayAttendance
-        });
+        await workbook.xlsx.write(res);
+        res.end();
 
-    } catch (err) {
-        console.error("Dashboard error:", err);
-        res.status(500).send("Unable to load dashboard.");
+    } catch (error) {
+        console.error("User Excel export error:", error);
+        if (!res.headersSent) res.status(500).send("Unable to export Excel.");
     }
-    
-})
+});
+
+app.get("/user/attendance/export/pdf", async (req, res) => {
+    try {
+        if (!req.session.userId) return res.redirect("/markAttendance");
+
+        const user = await User.findById(req.session.userId);
+        if (!user) return res.status(404).send("User not found");
+
+        const attendanceRecords = await Attendance.find({ userId: user._id }).sort({ date: -1 });
+
+        const safeName = String(user.username || "user").replace(/[^a-z0-9_-]/gi, "_");
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader("Content-Disposition", `attachment; filename="${safeName}_attendance.pdf"`);
+
+        const doc = new PDFDocument({ size: "A4", layout: "landscape", margin: 35 });
+        doc.pipe(res);
+
+        doc.fontSize(20).font("Helvetica-Bold").text("Biometric Attendance Report", { align: "center" });
+        doc.moveDown(0.5);
+        doc.fontSize(11).font("Helvetica").text(`Name: ${user.username || "-"}`);
+        doc.text(`Department: ${user.department || "-"}`);
+        doc.text(`Report generated: ${new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}`);
+        doc.moveDown();
+
+        attendanceRecords.forEach((record, index) => {
+            if (doc.y > 500) doc.addPage();
+            const mins = record.workingMinutes || 0;
+            doc.fontSize(10).text(
+                `${index + 1}. Date: ${record.date || "--"} | Check-in: ${formatTimeKolkata(record.checkIn)} | Check-out: ${formatTimeKolkata(record.checkOut)} | Status: ${record.status || "--"} | Hours: ${Math.floor(mins / 60)}h ${mins % 60}m`
+            );
+            doc.moveDown(0.3);
+        });
+
+        if (attendanceRecords.length === 0) {
+            doc.text("No attendance records found.");
+        }
+
+        doc.end();
+
+    } catch (error) {
+        console.error("User PDF export error:", error);
+        if (!res.headersSent) res.status(500).send("Unable to export PDF.");
+    }
+});
+
+// ================= DEFAULT LANDING PAGE & STATIC VIEWS =================
+
+app.get('/', (req, res) => {
+    res.render("menu/markAttendance.ejs");
+});
+
+app.get('/markAttendance', (req, res) => {
+    res.render("menu/markAttendance.ejs");
+});
+
+app.get('/about', (req, res) => {
+    res.render("menu/about.ejs");
+});
+
+app.get('/login', (req, res) => {
+    res.redirect("/markAttendance");
+});
+
+app.post('/login', (req, res) => {
+    res.redirect("/markAttendance");
+});
+
+app.get('/logout', (req, res) => {
+    req.session.userId = null;
+    res.redirect("/markAttendance");
+});
 
 app.listen(8080, () => {
-  console.log(`app listening on port 3000`)
-})
+    console.log(`User module app listening on port 8080`);
+});

@@ -32,15 +32,6 @@
     color: #fe424d !important;
   }
 
-  .custom-navbar .logout-link {
-    color: #dc3545 !important;
-    font-weight: 600;
-  }
-
-  .custom-navbar .logout-link:hover {
-    color: #b02a37 !important;
-  }
-
   @media (max-width: 767px) {
     .custom-navbar {
       padding: 0.75rem 1rem;
@@ -60,7 +51,7 @@
   <div class="container-fluid">
 
     <!-- Brand -->
-    <a class="navbar-brand" href="/home">
+    <a class="navbar-brand" href="/markAttendance">
       <span class="brand-icon">
         <i class="fa-brands fa-pandora"></i>
       </span>
@@ -84,18 +75,9 @@
     <div class="collapse navbar-collapse" id="userNavbar">
 
       <div class="navbar-nav ms-auto">
-        <a class="nav-link" href="/home">Home</a>
         <a class="nav-link" href="/markAttendance">Mark Attendance</a>
+        <a class="nav-link" href="/home">Dashboard</a>
         <a class="nav-link" href="/about">About</a>
-      </div>
-
-      <!-- Logout -->
-      <div class="navbar-nav ms-md-3">
-        <% if (userId) { %>
-          <a class="nav-link logout-link" href="/logout">
-            Logout
-          </a>
-        <% } %>
       </div>
 
     </div>
