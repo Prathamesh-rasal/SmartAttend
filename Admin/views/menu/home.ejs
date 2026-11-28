@@ -1,4 +1,3 @@
-
 <% layout("/layouts/boilerplate") %>
 
 <div class="container-fluid px-3 px-md-4 py-4">
@@ -12,10 +11,18 @@
             </p>
         </div>
 
-        <span class="badge text-bg-primary rounded-pill px-3 py-2">
-            <i class="bi bi-people-fill me-1"></i>
-            Total Users: <%= totalUsers %>
-        </span>
+        <div class="d-flex align-items-center gap-2">
+            <span class="badge text-bg-primary rounded-pill px-3 py-2">
+                <i class="bi bi-people-fill me-1"></i>
+                Total Users: <%= totalUsers %>
+            </span>
+            <a href="/addUser" class="btn btn-sm btn-primary">
+                <i class="bi bi-person-plus-fill me-1"></i> Add User
+            </a>
+            <a href="/setLocation" class="btn btn-sm btn-outline-primary">
+                <i class="bi bi-geo-alt-fill me-1"></i> Set Location
+            </a>
+        </div>
     </div>
 
     <!-- Attendance Summary -->
@@ -85,7 +92,7 @@
                 <div>
                     <h5 class="fw-bold mb-1">User Attendance</h5>
                     <p class="text-secondary small mb-0">
-                        View users and download their attendance history.
+                        View users, today's attendance timestamps, and manage user records.
                     </p>
                 </div>
 
@@ -100,9 +107,10 @@
             <div class="p-4 text-center">
                 <i class="bi bi-people text-secondary display-5"></i>
                 <h6 class="fw-bold mt-3">No users found</h6>
-                <p class="text-secondary mb-0">
+                <p class="text-secondary mb-3">
                     Add users to view their attendance here.
                 </p>
+                <a href="/addUser" class="btn btn-primary btn-sm">Add First User</a>
             </div>
 
         <% } else { %>
@@ -114,14 +122,18 @@
                             <th class="px-3 py-3">#</th>
                             <th class="py-3">User Details</th>
                             <th class="py-3">Department</th>
+                            <th class="py-3">Check-In</th>
+                            <th class="py-3">Check-Out</th>
+                            <th class="py-3">Working Time</th>
                             <th class="py-3">Today's Status</th>
-                            <th class="text-center px-3 py-3">Download History</th>
+                            <th class="text-center px-3 py-3">Actions</th>
                         </tr>
                     </thead>
 
                     <tbody>
                         <% users.forEach((user, index) => {
-                            const status = todayStatus[String(user._id)] || "Absent";
+                            const record = todayRecords && todayRecords[String(user._id)];
+                            const status = record ? record.status : "Absent";
                         %>
 
                             <tr>
@@ -134,13 +146,47 @@
                                         <%= user.username %>
                                     </div>
                                     <small class="text-secondary">
-                                        <%= user.email || "No email" %>
+                                        <%= user.email || "No email" %> | <%= user.contact_number || "--" %>
                                     </small>
                                 </td>
 
                                 <td>
                                     <span class="text-secondary">
                                         <%= user.department || "—" %>
+                                    </span>
+                                </td>
+
+                                <td>
+                                    <span class="small fw-semibold">
+                                        <%= record && record.checkIn
+                                            ? new Date(record.checkIn).toLocaleTimeString("en-IN", {
+                                                timeZone: "Asia/Kolkata",
+                                                hour: "2-digit",
+                                                minute: "2-digit",
+                                                hour12: true
+                                            })
+                                            : "--" %>
+                                    </span>
+                                </td>
+
+                                <td>
+                                    <span class="small fw-semibold">
+                                        <%= record && record.checkOut
+                                            ? new Date(record.checkOut).toLocaleTimeString("en-IN", {
+                                                timeZone: "Asia/Kolkata",
+                                                hour: "2-digit",
+                                                minute: "2-digit",
+                                                hour12: true
+                                            })
+                                            : "--" %>
+                                    </span>
+                                </td>
+
+                                <td>
+                                    <span class="small text-secondary">
+                                        <%= record && record.workingMinutes
+                                            ? Math.floor(record.workingMinutes / 60) + "h " + (record.workingMinutes % 60) + "m"
+                                            : "--" %>
                                     </span>
                                 </td>
 
@@ -165,25 +211,34 @@
                                 </td>
 
                                 <td class="text-center px-3">
-                                    <div class="d-inline-flex gap-2 flex-wrap justify-content-center">
+                                    <div class="d-inline-flex gap-1 flex-wrap justify-content-center">
 
                                         <a
-                                            href="/admin/users/<%= user._id %>/attendance.xlsx"
-                                            class="btn btn-sm btn-outline-success"
-                                            title="Download Excel history"
+                                            href="/admin/users/<%= user._id %>/history"
+                                            class="btn btn-sm btn-outline-primary"
+                                            title="View Attendance History"
                                         >
-                                            <i class="bi bi-file-earmark-excel"></i>
-                                            Excel
+                                            <i class="bi bi-clock-history"></i>
+                                            History
                                         </a>
 
-                                        <a
-                                            href="/admin/users/<%= user._id %>/attendance.pdf"
-                                            class="btn btn-sm btn-outline-danger"
-                                            title="Download PDF history"
+                                        
+
+                                        <form
+                                            action="/deleteUser/<%= user._id %>"
+                                            method="POST"
+                                            class="d-inline"
+                                            onsubmit="return confirm('Are you sure you want to delete user <%= user.username %>? This will also remove all their attendance records.');"
                                         >
-                                            <i class="bi bi-file-earmark-pdf"></i>
-                                            PDF
-                                        </a>
+                                            <button
+                                                type="submit"
+                                                class="btn btn-sm btn-outline-danger"
+                                                title="Delete User"
+                                            >
+                                                <i class="bi bi-trash">Delete</i>
+                                            </button>
+                                            
+                                        </form>
 
                                     </div>
                                 </td>
@@ -196,10 +251,10 @@
 
         <% } %>
 
-        <div class="card-footer bg-white border-0 p-3">
+        <div class="card-footer bg-white border-0 p-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
             <small class="text-secondary">
                 <i class="bi bi-shield-check me-1"></i>
-                Attendance reports are available for individual users.
+                All check-in and check-out timestamps are tracked in real-time.
             </small>
         </div>
 

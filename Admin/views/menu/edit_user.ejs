@@ -1,0 +1,157 @@
+<% layout("/layouts/boilerplate") %>
+
+<div class="add-user-page">
+    <div class="add-user-header">
+        <h2>Edit User: <%= user.username %></h2>
+        <p>Update user details or re-register face features.</p>
+    </div>
+
+    <form action="/editUser/<%= user._id %>" method="POST" id="addUserForm">
+        <input type="hidden" id="face_image" name="face_image">
+        <input type="hidden" id="face_features" name="face_features">
+
+        <div class="user-form-card">
+            <h3>User Details</h3>
+
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <label for="username" class="form-label">Username</label>
+                    <input
+                        type="text"
+                        class="form-control"
+                        id="username"
+                        name="username"
+                        value="<%= user.username %>"
+                        required
+                    >
+                </div>
+
+                <div class="col-md-6">
+                    <label for="department" class="form-label">Department</label>
+                    <input
+                        type="text"
+                        class="form-control"
+                        id="department"
+                        name="department"
+                        value="<%= user.department %>"
+                        required
+                    >
+                </div>
+
+                <div class="col-md-6">
+                    <label for="email" class="form-label">Email</label>
+                    <input
+                        type="email"
+                        class="form-control"
+                        id="email"
+                        name="email"
+                        value="<%= user.email %>"
+                        required
+                    >
+                </div>
+
+                <div class="col-md-6">
+                    <label for="contact_number" class="form-label">Contact Number</label>
+                    <input
+                        type="tel"
+                        class="form-control"
+                        id="contact_number"
+                        name="contact_number"
+                        value="<%= user.contact_number %>"
+                        inputmode="numeric"
+                        pattern="[0-9]{10}"
+                        maxlength="10"
+                        minlength="10"
+                        required
+                    >
+                </div>
+
+                <div class="col-12">
+                    <label for="password" class="form-label">
+                        New Password <small class="text-muted">(Leave blank to keep existing password)</small>
+                    </label>
+                    <input
+                        type="password"
+                        class="form-control"
+                        id="password"
+                        name="password"
+                        minlength="6"
+                        placeholder="Enter new password if changing"
+                    >
+                </div>
+
+                <div class="col-md-6">
+                    <label for="start_working_time" class="form-label">Start Working Time</label>
+                    <input
+                        type="time"
+                        class="form-control"
+                        id="start_working_time"
+                        name="start_working_time"
+                        value="<%= user.start_working_time %>"
+                        required
+                    >
+                </div>
+
+                <div class="col-md-6">
+                    <label for="end_working_time" class="form-label">End Working Time</label>
+                    <input
+                        type="time"
+                        class="form-control"
+                        id="end_working_time"
+                        name="end_working_time"
+                        value="<%= user.end_working_time %>"
+                        required
+                    >
+                </div>
+            </div>
+        </div>
+
+        <div class="camera-card">
+            <h3>Update Face Registration</h3>
+            <p class="text-center text-secondary small">
+                Face is already registered. If you wish to update the face features, start the camera and capture a new face image. Otherwise, leave as is.
+            </p>
+
+            <div class="camera-frame">
+                <video id="video" autoplay playsinline muted></video>
+                <canvas id="canvas" hidden></canvas>
+
+                <div class="face-guide" id="faceGuide"></div>
+
+                <div class="camera-placeholder" id="placeholder">
+                    <div class="camera-icon">📷</div>
+                    <p>Camera is not started</p>
+                </div>
+            </div>
+
+            <p id="status" class="status">
+                Click Start Camera to re-capture face features (optional).
+            </p>
+
+            <div class="camera-buttons">
+                <button type="button" id="startBtn" class="btn btn-primary">
+                    Start Camera
+                </button>
+
+                <button type="button" id="captureBtn" class="btn btn-success" disabled>
+                    Capture Image
+                </button>
+            </div>
+
+            <div id="previewSection" class="preview-section" hidden>
+                <h4 class="text-center">New Captured Image</h4>
+                <img id="preview" alt="Captured face preview">
+            </div>
+        </div>
+
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="addUserBtn">
+                Save Changes
+            </button>
+
+            <a href="/home" class="btn btn-outline-secondary">
+                Cancel
+            </a>
+        </div>
+    </form>
+</div>
